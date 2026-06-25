@@ -1,0 +1,13 @@
+{
+	"folders": [
+		{
+			"name": "prisma",
+			"path": "../sentinelai-v2 2/prisma"
+		},
+		{
+			"name": "sentinelai-v2",
+			"path": "."
+		}
+	],
+	"settings": {}
+}

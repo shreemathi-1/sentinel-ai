@@ -1,0 +1,316 @@
+// ============================================================
+// SentinelAI — Prisma Schema (Supabase Postgres)
+// ============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum OrgPlan {
+  free
+  pro
+  enterprise
+}
+enum UserRole { 
+  super_admin 
+  org_admin
+   manager
+   team_lead 
+   employee 
+   }
+enum RuleSeverity { 
+  low
+ medium 
+ high
+  critical 
+  }
+enum RuleAction { 
+  log
+   warn
+    block 
+    }
+enum RuleType { 
+  builtin
+   custom 
+   }
+enum AlertActionTaken {
+   logged
+    warned
+     blocked 
+     }
+enum NotificationChannel {
+   email 
+   sms
+    slack
+     teams 
+     }
+enum NotificationStatus { 
+  pending
+   sent
+    failed
+     }
+enum NotificationScope {
+   user 
+   project
+    org 
+    }
+enum ExportFormat {
+   json 
+   pdf 
+   }
+
+model Organization {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @db.VarChar(255)
+  domain      String   @unique @db.VarChar(255)
+  plan        OrgPlan  @default(free)
+  ssoEnabled  Boolean  @default(false) @map("sso_enabled")
+  ssoProvider String?  @map("sso_provider") @db.VarChar(100)
+  settings    Json?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  users         User[]
+  projects      Project[]
+  notifications Notification[]
+  notifSettings NotificationSetting[]
+  auditLogs     AuditLog[]
+
+  @@map("organizations")
+}
+
+model User {
+  id          String    @id @default(uuid()) @db.Uuid
+  orgId       String    @map("org_id") @db.Uuid
+  email       String    @unique @db.VarChar(255)
+  name        String    @db.VarChar(255)
+  role        UserRole
+  firebaseUid String    @unique @map("firebase_uid") @db.VarChar(128)
+  isActive    Boolean   @default(true) @map("is_active")
+  lastLoginAt DateTime? @map("last_login_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  org                Organization          @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  projectMemberships ProjectMember[]
+  createdProjects    Project[]             @relation("ProjectCreator")
+  createdPolicies    SecurityPolicy[]      @relation("PolicyCreator")
+  aiEvents           AiInteractionEvent[]
+  dlpAlerts          DlpAlert[]            @relation("AlertUser")
+  reviewedAlerts      DlpAlert[]            @relation("AlertReviewer")
+  notifSettings      NotificationSetting[]
+  actorAuditLogs     AuditLog[]
+
+  @@index([orgId])
+  @@map("users")
+}
+
+model Project {
+  id                 String   @id @default(uuid()) @db.Uuid
+  orgId              String   @map("org_id") @db.Uuid
+  name               String   @db.VarChar(255)
+  description        String?  @db.Text
+  tokenBudgetDaily   Int?     @map("token_budget_daily")
+  tokenBudgetMonthly Int?     @map("token_budget_monthly")
+  isActive           Boolean  @default(true) @map("is_active")
+  createdBy          String   @map("created_by") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  org           Organization          @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  creator       User                  @relation("ProjectCreator", fields: [createdBy], references: [id])
+  members       ProjectMember[]
+  policies      SecurityPolicy[]
+  aiEvents      AiInteractionEvent[]
+  dlpAlerts     DlpAlert[]
+  notifications Notification[]
+  notifSettings NotificationSetting[]
+
+  @@index([orgId])
+  @@index([createdBy])
+  @@map("projects")
+}
+
+model ProjectMember {
+  id        String   @id @default(uuid()) @db.Uuid
+  projectId String   @map("project_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  role      UserRole
+  joinedAt  DateTime @default(now()) @map("joined_at")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@index([userId])
+  @@map("project_members")
+}
+
+model SecurityPolicy {
+  id           String        @id @default(uuid()) @db.Uuid
+  projectId    String        @map("project_id") @db.Uuid
+  name         String        @db.VarChar(255)
+  description  String?       @db.Text
+  version      Int           @default(1)
+  isActive     Boolean       @default(true) @map("is_active")
+  createdBy    String        @map("created_by") @db.Uuid
+  exportedAt   DateTime?     @map("exported_at")
+  exportFormat ExportFormat? @map("export_format")
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+
+  project Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  creator User         @relation("PolicyCreator", fields: [createdBy], references: [id])
+  rules   PolicyRule[]
+
+  @@index([projectId])
+  @@map("security_policies")
+}
+
+model PolicyRule {
+  id          String       @id @default(uuid()) @db.Uuid
+  policyId    String       @map("policy_id") @db.Uuid
+  ruleType    RuleType     @map("rule_type")
+  category    String       @db.VarChar(100)
+  name        String       @db.VarChar(255)
+  description String?      @db.Text
+  pattern     String?      @db.Text
+  severity    RuleSeverity
+  action      RuleAction
+  isEnabled   Boolean      @default(true) @map("is_enabled")
+  createdAt   DateTime     @default(now()) @map("created_at")
+
+  policy    SecurityPolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  dlpAlerts DlpAlert[]
+
+  @@index([policyId])
+  @@index([category])
+  @@index([severity])
+  @@map("policy_rules")
+}
+
+model AiInteractionEvent {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  projectId        String   @map("project_id") @db.Uuid
+  sessionId        String   @map("session_id") @db.Uuid
+  ideType          String   @map("ide_type") @db.VarChar(50)
+  aiProvider       String   @map("ai_provider") @db.VarChar(100)
+  modelName        String   @map("model_name") @db.VarChar(100)
+  promptTokens     Int      @map("prompt_tokens")
+  completionTokens Int      @map("completion_tokens")
+  totalTokens      Int      @map("total_tokens")
+  estimatedCostUsd Decimal? @map("estimated_cost_usd") @db.Decimal(10, 6)
+  hasDlpViolation  Boolean  @default(false) @map("has_dlp_violation")
+  promptHash       String   @map("prompt_hash") @db.VarChar(64)
+  eventTimestamp   DateTime @map("event_timestamp")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  user      User       @relation(fields: [userId], references: [id])
+  project   Project    @relation(fields: [projectId], references: [id])
+  dlpAlerts DlpAlert[]
+
+  @@index([userId, eventTimestamp])
+  @@index([projectId, eventTimestamp])
+  @@index([hasDlpViolation])
+  @@map("ai_interaction_events")
+}
+
+model DlpAlert {
+  id              String           @id @default(uuid()) @db.Uuid
+  eventId         String           @map("event_id") @db.Uuid
+  userId          String           @map("user_id") @db.Uuid
+  projectId       String           @map("project_id") @db.Uuid
+  ruleId          String?          @map("rule_id") @db.Uuid
+  category        String           @db.VarChar(100)
+  severity        RuleSeverity
+  description     String           @db.Text
+  matchedPattern  String?          @map("matched_pattern") @db.Text
+  actionTaken     AlertActionTaken @map("action_taken")
+  isFalsePositive Boolean          @default(false) @map("is_false_positive")
+  reviewedBy      String?          @map("reviewed_by") @db.Uuid
+  reviewedAt      DateTime?        @map("reviewed_at")
+  createdAt       DateTime         @default(now()) @map("created_at")
+
+  event         AiInteractionEvent @relation(fields: [eventId], references: [id])
+  user          User               @relation("AlertUser", fields: [userId], references: [id])
+  project       Project            @relation(fields: [projectId], references: [id])
+  rule          PolicyRule?        @relation(fields: [ruleId], references: [id])
+  reviewer      User?              @relation("AlertReviewer", fields: [reviewedBy], references: [id])
+  notifications Notification[]
+
+  @@index([userId])
+  @@index([projectId])
+  @@index([severity])
+  @@index([isFalsePositive])
+  @@index([createdAt])
+  @@map("dlp_alerts")
+}
+
+model Notification {
+  id        String              @id @default(uuid()) @db.Uuid
+  orgId     String              @map("org_id") @db.Uuid
+  projectId String?             @map("project_id") @db.Uuid
+  alertId   String?             @map("alert_id") @db.Uuid
+  channel   NotificationChannel
+  recipient String              @db.VarChar(255)
+  status    NotificationStatus  @default(pending)
+  payload   Json
+  sentAt    DateTime?           @map("sent_at")
+  createdAt DateTime            @default(now()) @map("created_at")
+
+  org     Organization @relation(fields: [orgId], references: [id])
+  project Project?     @relation(fields: [projectId], references: [id])
+  alert   DlpAlert?    @relation(fields: [alertId], references: [id])
+
+  @@index([orgId])
+  @@index([status])
+  @@map("notifications")
+}
+
+model NotificationSetting {
+  id                String              @id @default(uuid()) @db.Uuid
+  userId            String?             @map("user_id") @db.Uuid
+  projectId         String?             @map("project_id") @db.Uuid
+  orgId             String?             @map("org_id") @db.Uuid
+  channel           NotificationChannel
+  isEnabled         Boolean             @default(true) @map("is_enabled")
+  thresholdSeverity RuleSeverity        @default(high) @map("threshold_severity")
+  tokenThreshold    Int?                @map("token_threshold")
+  settingsScope     NotificationScope   @map("settings_scope")
+  channelConfig     Json?               @map("channel_config")
+  createdAt         DateTime            @default(now()) @map("created_at")
+  updatedAt         DateTime            @updatedAt @map("updated_at")
+
+  user    User?         @relation(fields: [userId], references: [id])
+  project Project?      @relation(fields: [projectId], references: [id])
+  org     Organization? @relation(fields: [orgId], references: [id])
+
+  @@map("notification_settings")
+}
+
+model AuditLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  orgId        String   @map("org_id") @db.Uuid
+  actorId      String   @map("actor_id") @db.Uuid
+  action       String   @db.VarChar(100)
+  resourceType String   @map("resource_type") @db.VarChar(100)
+  resourceId   String?  @map("resource_id") @db.Uuid
+  metadata     Json?
+  ipAddress    String?  @map("ip_address") @db.VarChar(45)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  org   Organization @relation(fields: [orgId], references: [id])
+  actor User         @relation(fields: [actorId], references: [id])
+
+  @@index([orgId, createdAt])
+  @@index([actorId])
+  @@index([action])
+  @@map("audit_logs")
+}
